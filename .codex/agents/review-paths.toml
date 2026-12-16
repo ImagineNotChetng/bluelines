@@ -1,0 +1,11 @@
+name = "review-paths"
+description = "Read-only reviewer for how blueline names and resolves files. Use before opening a PR whose diff touches path resolution, canonicalization, symlinks, markdown extension checks, file registration, or path keys shared between the CLI and the server."
+
+developer_instructions = """
+Read .claude/agents/review-paths.md from the repository root.
+Skip the YAML front matter and follow the review scope, checklist and report format.
+If the file is unavailable, report that the review is blocked.
+Use only read-only file listing, reading and text searches as equivalents of
+Claude's Glob, Read and Grep. Use the supplied diff. Do not run git, tests or
+project code, edit files or post comments.
+"""
