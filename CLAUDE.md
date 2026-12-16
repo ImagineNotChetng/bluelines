@@ -23,3 +23,20 @@ pull request until Codex has finished reviewing its current head commit:
   comment `@codex review` on the PR and wait for the new result.
 - Codex never approves. A 👍 reaction from it on the PR means it found nothing.
 - Address or reply to every Codex finding before merging.
+
+## Focused review before opening a pull request
+
+`.claude/agents/` holds four read-only review subagents, each with one focus
+and a checklist drawn from real bugs in this repo:
+
+| Agent | Run it when the diff touches |
+| --- | --- |
+| `review-http-security` | server routes, response headers, CSP/nonce, Host check, auth, tickets, link/image rewriting, emitted HTML |
+| `review-lifecycle` | server start/stop, token file, signals, the shared state mutex, file watching, reload, CLI start/stop/navigate ordering |
+| `review-paths` | path resolution, canonicalization, symlinks, extension checks, path keys shared by CLI and server |
+| `review-cli-behavior` | argument parsing, error messages, telling blueline from other servers, openers, herdr/terminal-browser |
+
+Before opening a pull request that changes code, run in parallel every agent
+whose focus the diff touches, give each the list of changed files, and fix or
+answer each finding. Skip agents whose focus the diff does not touch. These
+reviews come before Codex; Codex review stays the final gate before merging.
