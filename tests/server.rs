@@ -441,6 +441,8 @@ fn a_ticket_is_good_once() {
     assert!(page.body.contains("<title>a b.md</title>"));
     // The page's URL holds the key, and nothing on it may pass that on.
     assert_eq!(page.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    assert_eq!(page.header("x-content-type-options"), Some("nosniff"));
 
     // Spent: it gets nothing a second time.
     let again = server.anonymous("GET", &target, &[], None);
@@ -454,13 +456,23 @@ fn a_ticket_is_good_once() {
 #[test]
 fn foreign_hosts_are_refused() {
     let server = Server::start();
-    for host in ["evil.example:80", "127.0.0.1", "localhost:1"] {
+    for host in [
+        "evil.example:80",
+        "127.0.0.1",
+        "localhost:1",
+        &format!("evil.example:{}", server.port),
+    ] {
         let reply = request(server.port, "GET", "/health", &[("host", host)], None);
         assert_eq!(reply.status, 403, "{host}");
     }
-    let localhost = format!("localhost:{}", server.port);
-    let reply = request(server.port, "GET", "/health", &[("host", &localhost)], None);
-    assert_eq!(reply.status, 200);
+    for host in [
+        format!("localhost:{}", server.port),
+        format!("LOCALHOST:{}", server.port),
+        format!("LocalHost:{}", server.port),
+    ] {
+        let reply = request(server.port, "GET", "/health", &[("host", &host)], None);
+        assert_eq!(reply.status, 200, "{host}");
+    }
 }
 
 #[test]
@@ -545,6 +557,8 @@ fn only_registered_paths_are_served() {
         page.header("content-type"),
         Some("text/html; charset=utf-8")
     );
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    assert_eq!(page.header("x-content-type-options"), Some("nosniff"));
     assert!(page.body.contains("<title>doc.md</title>"));
     assert!(page.body.contains("hello <em>world</em>"));
     assert!(page.body.contains(&format!(
@@ -668,7 +682,12 @@ fn every_page_gets_its_own_nonce() {
 #[test]
 fn mermaid_runs_in_strict_mode() {
     let server = Server::start();
-    assert!(server.get("/").body.contains("securityLevel: \"strict\""));
+    let body = server.get("/").body;
+    assert!(body.contains("securityLevel: \"strict\""));
+    let es = body.find("new EventSource(").unwrap();
+    let hljs = body.find("hljs.highlightAll()").unwrap();
+    let mermaid = body.find("mermaid.initialize(").unwrap();
+    assert!(es < hljs && es < mermaid);
 }
 
 #[test]

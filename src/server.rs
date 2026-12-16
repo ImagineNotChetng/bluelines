@@ -682,12 +682,27 @@ fn redeem(state: &Shared, query: &Query, ticket: &str) -> Response {
 /// Whether the Host header names this server. A DNS rebinding attack resolves
 /// the attacker's hostname to 127.0.0.1, and the Host header gives it away.
 fn host_allowed(request: &Request, port: u16) -> bool {
-    let host = request
-        .headers()
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    [format!("127.0.0.1:{port}"), format!("localhost:{port}")].contains(&host.to_owned())
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    match (hosts.next(), hosts.next()) {
+        (Some(value), None) => value.to_str().is_ok_and(|host| is_allowed_host(host, port)),
+        _ => false,
+    }
+}
+
+fn is_allowed_host(host: &str, port: u16) -> bool {
+    let (name, port_matches) = match host.split_once(':') {
+        Some((name, raw_port)) => {
+            let canonical_digits = !raw_port.is_empty()
+                && raw_port.bytes().all(|b| b.is_ascii_digit())
+                && (raw_port == "0" || !raw_port.starts_with('0'));
+            (
+                name,
+                canonical_digits && raw_port.parse::<u16>() == Ok(port),
+            )
+        }
+        None => (host, port == 80),
+    };
+    port_matches && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
 }
 
 /// The routes only the CLI uses, which need the token from this user's token
@@ -989,6 +1004,11 @@ fn html_response(nonce: &str, body: String) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     if let Ok(csp) = HeaderValue::from_str(&content_security_policy(nonce)) {
         headers.insert(header::CONTENT_SECURITY_POLICY, csp);
     }
@@ -1004,9 +1024,9 @@ fn html_response(nonce: &str, body: String) -> Response {
 /// 16 random bytes, base64. A fresh one for every page.
 fn new_nonce() -> String {
     let mut bytes = [0u8; 16];
-    // The system RNG failing is not something a page can recover from, but a
-    // zero nonce is still unique to nothing an attacker could have injected.
-    let _ = getrandom::fill(&mut bytes);
+    // Without the system RNG there is no unpredictable nonce to make, and a
+    // constant fallback would let injected markup match the CSP.
+    getrandom::fill(&mut bytes).expect("the system random number generator is available");
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
@@ -1225,6 +1245,7 @@ impl Shell<'_> {
 <script src="/assets/highlight.js" nonce="{nonce}"></script>
 <script src="/assets/mermaid.min.js" nonce="{nonce}"></script>
 <script nonce="{nonce}">
+  new EventSource({events}).onmessage = () => location.reload();
   hljs.highlightAll();
   const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   mermaid.initialize({{
@@ -1234,7 +1255,6 @@ impl Shell<'_> {
     securityLevel: "strict",
   }});
   mermaid.run({{ querySelector: "pre.mermaid" }});
-  new EventSource({events}).onmessage = () => location.reload();
 </script>
 </body>
 </html>"#
@@ -1402,5 +1422,75 @@ mod tests {
         let a = new_nonce();
         assert_eq!(a.len(), 24);
         assert_ne!(a, new_nonce());
+    }
+
+    #[test]
+    fn host_check_is_case_insensitive_and_allows_bare_port_80() {
+        for host in [
+            "127.0.0.1:43128",
+            "localhost:43128",
+            "LOCALHOST:43128",
+            "LocalHost:43128",
+        ] {
+            assert!(is_allowed_host(host, 43128), "{host}");
+        }
+        for host in [
+            "127.0.0.1",
+            "localhost",
+            "LOCALHOST",
+            "127.0.0.1:80",
+            "localhost:80",
+            "LOCALHOST:80",
+        ] {
+            assert!(is_allowed_host(host, 80), "{host}");
+        }
+        for (host, port) in [
+            ("127.0.0.1", 43128),
+            ("localhost", 43128),
+            ("LOCALHOST", 43128),
+            ("127.0.0.1:81", 80),
+            ("localhost:8080", 80),
+            ("localhost:+80", 80),
+            ("localhost:080", 80),
+            ("localhost:", 80),
+            ("localhost:80:80", 80),
+            ("localhost.:80", 80),
+            ("evil.example:80", 80),
+            ("evil.example", 80),
+            ("[::1]:80", 80),
+            (" 127.0.0.1:80", 80),
+            ("127.0.0.1:80 ", 80),
+            ("", 80),
+        ] {
+            assert!(!is_allowed_host(host, port), "{host} on {port}");
+        }
+
+        let dup = Request::builder()
+            .header(header::HOST, "127.0.0.1:80")
+            .header(header::HOST, "evil.example:80")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!host_allowed(&dup, 80));
+
+        let missing = Request::builder().body(Body::empty()).unwrap();
+        assert!(!host_allowed(&missing, 80));
+    }
+
+    #[test]
+    fn event_source_connects_before_hljs_and_mermaid() {
+        let html = Shell {
+            nonce: "n0nce",
+            title: "t",
+            path: "/a.md",
+            body: "<p>hi</p>",
+            events: "/events?key=k",
+            toc: "",
+        }
+        .render();
+        let es = html.find("new EventSource(").unwrap();
+        let hljs = html.find("hljs.highlightAll()").unwrap();
+        let mermaid = html.find("mermaid.initialize(").unwrap();
+        assert!(es < hljs, "EventSource should attach before hljs");
+        assert!(es < mermaid, "EventSource should attach before mermaid");
     }
 }
