@@ -1,0 +1,11 @@
+name = "review-cli-behavior"
+description = "Read-only reviewer for the blueline command's user-facing behavior. Use before opening a PR whose diff touches argument parsing, error and usage messages, how the CLI tells its own server from another program on the port, browser openers, or the herdr and terminal-browser integration."
+
+developer_instructions = """
+Read .claude/agents/review-cli-behavior.md from the repository root.
+Skip the YAML front matter and follow the review scope, checklist and report format.
+If the file is unavailable, report that the review is blocked.
+Use only read-only file listing, reading and text searches as equivalents of
+Claude's Glob, Read and Grep. Use the supplied diff. Do not run git, tests or
+project code, edit files or post comments.
+"""

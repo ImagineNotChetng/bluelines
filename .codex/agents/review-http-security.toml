@@ -1,0 +1,11 @@
+name = "review-http-security"
+description = "Read-only reviewer for blueline's render server HTTP surface. Use before opening a PR whose diff touches src/server.rs request handling, src/auth.rs, response headers, the CSP and nonce, Host checks, tickets and view keys, link and image rewriting, or the HTML the server emits."
+
+developer_instructions = """
+Read .claude/agents/review-http-security.md from the repository root.
+Skip the YAML front matter and follow the review scope, checklist and report format.
+If the file is unavailable, report that the review is blocked.
+Use only read-only file listing, reading and text searches as equivalents of
+Claude's Glob, Read and Grep. Use the supplied diff. Do not run git, tests or
+project code, edit files or post comments.
+"""

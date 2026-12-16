@@ -1,0 +1,11 @@
+name = "review-lifecycle"
+description = "Read-only reviewer for blueline's process lifecycle and concurrency. Use before opening a PR whose diff touches server startup or shutdown, the token file, signal handling, the shared state mutex, file watching, SSE reload, or the CLI's start/stop/navigate sequencing."
+
+developer_instructions = """
+Read .claude/agents/review-lifecycle.md from the repository root.
+Skip the YAML front matter and follow the review scope, checklist and report format.
+If the file is unavailable, report that the review is blocked.
+Use only read-only file listing, reading and text searches as equivalents of
+Claude's Glob, Read and Grep. Use the supplied diff. Do not run git, tests or
+project code, edit files or post comments.
+"""

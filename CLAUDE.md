@@ -26,9 +26,10 @@ pull request until Codex has finished reviewing its current head commit:
 
 ## Focused review before opening a pull request
 
-`.claude/agents/` holds four read-only Claude Code subagents, each with one
-focus and a checklist drawn from real bugs in this repo. Agents other than
-Claude Code can read the same files as checklists.
+`.claude/agents/` holds the shared review checklists and report formats.
+Claude Code uses these files directly. Codex uses the same agent names in
+`.codex/agents/`. Each TOML file instructs the reviewer to read the matching
+Markdown file. Maintain the checklists in Markdown only.
 
 | Agent | Run it when the diff touches |
 | --- | --- |
