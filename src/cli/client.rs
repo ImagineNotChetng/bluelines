@@ -45,7 +45,7 @@ struct Identity {
 /// Who holds the port, as far as `/health` can tell.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Holder {
-    /// Nothing answered.
+    /// Nothing is listening on the port.
     Nobody,
     /// This very binary, at this version, knowing this user's token.
     Ours,
@@ -60,7 +60,7 @@ pub enum Holder {
     /// that took the port to pass itself off as one. It is asked to stop, and
     /// told nothing else.
     Unverified,
-    /// Something answered that does not say it is blueline.
+    /// Something is on the port that does not say it is blueline.
     Unknown,
 }
 
@@ -193,10 +193,15 @@ impl Server {
     }
 
     fn get(&self, path: &str, timeout: Duration) -> Option<Reply> {
-        self.get_with(path, &[], timeout)
+        self.get_with(path, &[], timeout).ok()
     }
 
-    fn get_with(&self, path: &str, headers: &[(&str, &str)], timeout: Duration) -> Option<Reply> {
+    fn get_with(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<Reply, ureq::Error> {
         let mut request = Self::agent(timeout).get(format!("{}{path}", self.base));
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -204,10 +209,10 @@ impl Server {
         if let Some(bearer) = self.bearer() {
             request = request.header("authorization", bearer);
         }
-        let mut response = request.call().ok()?;
+        let mut response = request.call()?;
         let status = response.status().as_u16();
-        let body = response.body_mut().read_to_string().ok()?;
-        Some(Reply { status, body })
+        let body = response.body_mut().read_to_string()?;
+        Ok(Reply { status, body })
     }
 
     fn post(&self, path: &str, body: &str, timeout: Duration) -> Option<Reply> {
@@ -234,12 +239,25 @@ impl Server {
     pub fn holder(&self) -> Holder {
         self.trusted.replace(None);
         let challenge = auth::random_hex(16);
-        let Some(reply) = self.get_with(
+        let mut result = self.get_with(
             "/health",
             &[(auth::CHALLENGE_HEADER, &challenge)],
             Duration::from_secs(1),
-        ) else {
-            return Holder::Nobody;
+        );
+        if result.as_ref().is_err_and(is_closed_mid_reply) {
+            // A server exiting right after accepting the socket closes before
+            // replying; one retry distinguishes that from a listener that stays
+            // up and drops connections.
+            result = self.get_with(
+                "/health",
+                &[(auth::CHALLENGE_HEADER, &challenge)],
+                Duration::from_secs(1),
+            );
+        }
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(err) if is_no_server(&err) => return Holder::Nobody,
+            Err(_) => return Holder::Unknown,
         };
         if !reply.success() {
             return Holder::Unknown;
@@ -295,7 +313,7 @@ impl Server {
                 // Not ours to stop, and not to be handed the user's file paths
                 // either: it may be there to collect them.
                 return Err(Failure::new(format!(
-                    "something on port {} answers but does not say it is blueline - not sending it anything; stop that process, or set BLUELINE_PORT to another port",
+                    "something on port {} does not say it is blueline - not sending it anything; stop that process, or set BLUELINE_PORT to another port",
                     self.port
                 )));
             }
@@ -389,7 +407,7 @@ impl Server {
                 self.retire().map(|()| true)
             }
             Holder::Unknown => Err(Failure::new(format!(
-                "something on {} answers but does not say it is blueline - not stopping it; stop that process by hand",
+                "something on {} does not say it is blueline - not stopping it; stop that process by hand",
                 self.port
             ))),
         }
@@ -477,6 +495,29 @@ impl Server {
             self.ticket()?
         ))
     }
+}
+
+/// Whether a `ureq` error means nothing is listening on the port, as opposed
+/// to a listener that spoke another protocol, stalled, or sent an unreadable
+/// body.
+fn is_no_server(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(e) => e.kind() == io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
+}
+
+/// Whether the peer closed or reset the socket before sending a reply.
+fn is_closed_mid_reply(err: &ureq::Error) -> bool {
+    matches!(
+        err,
+        ureq::Error::Io(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+            )
+    )
 }
 
 /// Reads an `/open` reply. Only an object with `ok: true` is consent; anything
@@ -746,9 +787,20 @@ mod tests {
         assert_eq!(open_outcome(&long).unwrap_err().len(), 200);
     }
 
+    fn drain_request(stream: &std::net::TcpStream) {
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                break;
+            }
+        }
+    }
+
     #[test]
     fn non_2xx_health_reply_is_unknown_not_nobody() {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::Write;
         use std::net::TcpListener;
 
         for (status, extra_header) in [
@@ -764,13 +816,7 @@ mod tests {
             let extra = extra_header.to_owned();
             let handle = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                }
+                drain_request(&stream);
                 let reply = format!(
                     "HTTP/1.1 {status_line}\r\n{extra}content-length: 0\r\nconnection: close\r\n\r\n"
                 );
@@ -780,6 +826,148 @@ mod tests {
             let server = Server::new(port);
             assert_eq!(server.holder(), Holder::Unknown, "status: {status}");
             assert!(server.bearer().is_none(), "status: {status}");
+            handle.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn unused_port_is_nobody() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let server = Server::new(port);
+        assert_eq!(server.holder(), Holder::Nobody);
+        assert!(server.bearer().is_none());
+    }
+
+    #[test]
+    fn non_http_and_unreadable_health_replies_are_unknown() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let cases: [(&str, bool, usize, &[u8]); 4] = [
+            ("ssh banner", false, 1, b"SSH-2.0-OpenSSH_9.9\r\n"),
+            ("redis error", true, 1, b"-ERR unknown command\r\n"),
+            ("immediate close", false, 2, b""),
+            (
+                "non-utf8 body",
+                true,
+                1,
+                b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n\xff\xfe",
+            ),
+        ];
+
+        for (label, read_first, accepts, payload) in cases {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let bytes = payload.to_vec();
+            let handle = std::thread::spawn(move || {
+                for _ in 0..accepts {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    if read_first {
+                        drain_request(&stream);
+                    }
+                    if !bytes.is_empty() {
+                        let _ = stream.write_all(&bytes);
+                    }
+                }
+            });
+
+            let server = Server::new(port);
+            assert_eq!(server.holder(), Holder::Unknown, "case: {label}");
+            assert!(server.bearer().is_none(), "case: {label}");
+            handle.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn exiting_listener_becomes_nobody_on_retry() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            // Simulate a server exiting right after accepting the connection:
+            // close the socket without replying and release the listening port.
+            drop(stream);
+            drop(listener);
+        });
+
+        let server = Server::new(port);
+        assert_eq!(server.holder(), Holder::Nobody);
+        assert!(server.bearer().is_none());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_health_body_is_unknown() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // ureq's default read_to_string limit is 10 MiB.
+        let total = 11 * 1024 * 1024;
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            drain_request(&stream);
+            let head =
+                format!("HTTP/1.1 200 OK\r\ncontent-length: {total}\r\nconnection: close\r\n\r\n");
+            if stream.write_all(head.as_bytes()).is_ok() {
+                let chunk = vec![b'a'; 64 * 1024];
+                let mut remaining = total;
+                while remaining > 0 {
+                    let n = remaining.min(chunk.len());
+                    if stream.write_all(&chunk[..n]).is_err() {
+                        break;
+                    }
+                    remaining -= n;
+                }
+            }
+        });
+
+        let server = Server::new(port);
+        assert_eq!(server.holder(), Holder::Unknown);
+        assert!(server.bearer().is_none());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn stalled_service_is_unknown() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        let cases: [(&str, bool, &[u8]); 2] = [
+            ("never replies", false, b""),
+            (
+                "stalls after headers",
+                true,
+                b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\nconnection: close\r\n\r\n",
+            ),
+        ];
+
+        for (label, read_first, partial) in cases {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (done_tx, done_rx) = mpsc::channel::<()>();
+            let bytes = partial.to_vec();
+            let handle = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                if read_first {
+                    drain_request(&stream);
+                }
+                if !bytes.is_empty() {
+                    let _ = stream.write_all(&bytes);
+                }
+                let _ = done_rx.recv();
+            });
+
+            let server = Server::new(port);
+            assert_eq!(server.holder(), Holder::Unknown, "case: {label}");
+            assert!(server.bearer().is_none(), "case: {label}");
+            let _ = done_tx.send(());
             handle.join().unwrap();
         }
     }

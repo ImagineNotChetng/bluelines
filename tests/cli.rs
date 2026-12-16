@@ -629,3 +629,54 @@ fn foreign_server_returning_404_on_health_is_refused_and_not_stopped() {
     );
     assert!(env.opened().is_empty());
 }
+
+#[test]
+fn non_http_service_on_port_is_refused_and_not_stopped() {
+    use std::io::Write;
+
+    let (env, listener) = Env::with_listener();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let _ = stream.write_all(b"-ERR unknown command\r\n");
+        }
+    });
+
+    let file = env.markdown("a.md");
+    let err = env.fails(&[file.to_str().unwrap()]);
+    assert!(err.contains("does not say it is blueline"), "{err}");
+
+    let err = env.fails(&["--stop"]);
+    assert!(err.contains("does not say it is blueline"), "{err}");
+    assert!(err.contains("not stopping it"), "{err}");
+    assert!(env.opened().is_empty());
+}
+
+#[test]
+fn stalled_service_on_port_is_refused_and_not_stopped() {
+    let (env, listener) = Env::with_listener();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            let Ok((stream, _)) = listener.accept() else {
+                break;
+            };
+            held.push(stream);
+        }
+        let _ = done_rx.recv();
+        drop(held);
+    });
+
+    let file = env.markdown("a.md");
+    let err = env.fails(&[file.to_str().unwrap()]);
+    assert!(err.contains("does not say it is blueline"), "{err}");
+
+    let err = env.fails(&["--stop"]);
+    assert!(err.contains("does not say it is blueline"), "{err}");
+    assert!(err.contains("not stopping it"), "{err}");
+    assert!(env.opened().is_empty());
+
+    let _ = done_tx.send(());
+    handle.join().unwrap();
+}
