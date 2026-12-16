@@ -28,8 +28,10 @@ pull request until Codex has finished reviewing its current head commit:
 
 `.claude/agents/` holds the shared review checklists and report formats.
 Claude Code uses these files directly. Codex uses the same agent names in
-`.codex/agents/`. Each TOML file instructs the reviewer to read the matching
-Markdown file. Maintain the checklists in Markdown only.
+`.codex/agents/` (TOML), and Antigravity uses them in `.agents/agents/`
+(Markdown wrappers). Each wrapper instructs the reviewer to read the matching
+file under `.claude/agents/`. Maintain the checklists in `.claude/agents/`
+only.
 
 | Agent | Run it when the diff touches |
 | --- | --- |
