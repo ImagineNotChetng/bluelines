@@ -23,3 +23,35 @@ pull request until Codex has finished reviewing its current head commit:
   comment `@codex review` on the PR and wait for the new result.
 - Codex never approves. A 👍 reaction from it on the PR means it found nothing.
 - Address or reply to every Codex finding before merging.
+
+## Focused review before opening a pull request
+
+`.claude/agents/` holds four read-only Claude Code subagents, each with one
+focus and a checklist drawn from real bugs in this repo. Agents other than
+Claude Code can read the same files as checklists.
+
+| Agent | Run it when the diff touches |
+| --- | --- |
+| `review-http-security` | server routes, response headers, CSP/nonce, Host check, auth, tickets, which files a page may expose, emitted HTML |
+| `review-lifecycle` | server start/stop, token file, signals, the shared state mutex, file watching, reload, waits and timeouts, CLI start/stop/navigate ordering |
+| `review-paths` | path joining, normalization, symlinks, extension checks, path keys shared by CLI and server |
+| `review-cli-behavior` | argument parsing, error messages, telling blueline from other servers, tickets the CLI mints, openers, per-tab intent |
+
+Before opening a pull request that changes code:
+
+1. Pick every agent whose focus the diff touches; skip the rest.
+2. Dispatch them all in one message, so they run in parallel.
+3. Give each the same self-contained context, since they cannot run
+   `git diff` or see your conversation: the change's goal and linked issue,
+   any intentional behavior changes, and the unified diff with context
+   (`git diff main...HEAD`), not only the list of changed files.
+4. Synthesize before acting: check each finding against the diff and the
+   code, drop false positives, merge duplicates by root cause, and produce
+   one severity-ordered list. Do not forward raw agent output to the user.
+5. When two agents' suggestions conflict, prefer the one from the agent
+   earlier in this order: `review-http-security`, `review-lifecycle`,
+   `review-paths`, `review-cli-behavior`. Say in the PR which one you
+   followed and why.
+6. Fix each confirmed finding or note why it is left, then open the PR.
+
+Codex review stays the final gate before merging.
