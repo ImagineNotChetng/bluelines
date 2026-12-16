@@ -172,6 +172,11 @@ impl Server {
             // Every status is a reply worth reading: /open explains a 400 in
             // its body, and that body is what the user needs to see.
             .http_status_as_error(false)
+            // CLI endpoints never redirect, and a foreign server's 3xx must
+            // come back as a non-2xx reply rather than sending requests
+            // elsewhere or failing on an https:// Location.
+            .max_redirects(0)
+            .max_redirects_will_error(false)
             // Loopback only. A proxy from the environment would carry these
             // requests somewhere that is not this machine's port.
             .proxy(None)
@@ -237,7 +242,7 @@ impl Server {
             return Holder::Nobody;
         };
         if !reply.success() {
-            return Holder::Nobody;
+            return Holder::Unknown;
         }
         let token = auth::read_token(self.port);
         let own_exe = std::env::current_exe().ok();
@@ -739,5 +744,43 @@ mod tests {
         );
         let long = "x".repeat(500);
         assert_eq!(open_outcome(&long).unwrap_err().len(), 200);
+    }
+
+    #[test]
+    fn non_2xx_health_reply_is_unknown_not_nobody() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        for (status, extra_header) in [
+            ("302 Found", "location: https://127.0.0.1/login\r\n"),
+            ("302 Found", "location: /login\r\n"),
+            ("404 Not Found", ""),
+            ("401 Unauthorized", ""),
+            ("500 Internal Server Error", ""),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let status_line = status.to_owned();
+            let extra = extra_header.to_owned();
+            let handle = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let reply = format!(
+                    "HTTP/1.1 {status_line}\r\n{extra}content-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            });
+
+            let server = Server::new(port);
+            assert_eq!(server.holder(), Holder::Unknown, "status: {status}");
+            assert!(server.bearer().is_none(), "status: {status}");
+            handle.join().unwrap();
+        }
     }
 }
