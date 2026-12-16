@@ -70,7 +70,7 @@ Report only findings in this focus. For each finding give:
 - a suggested fix, in a sentence or a short snippet
 
 Order findings by severity. Then add an **Uncertainties** section listing
-what you could not verify without running code or external tools (for
-example how `herdr` or `terminal-browser` behaves) and the assumption you
-made instead. If you find nothing, say "No findings" and list the checklist
+what you could not verify without running code (for example how the OS
+resolves a symlink, or whether the filesystem is case-insensitive) and the
+assumption you made instead. If you find nothing, say "No findings" and list the checklist
 items you checked. Do not edit files.

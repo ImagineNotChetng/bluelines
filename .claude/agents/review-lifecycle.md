@@ -28,7 +28,7 @@ emitted HTML (`review-http-security`); path normalization (`review-paths`).
 
 ## Checklist
 
-These come from real bugs (#77, #79, #80, #87). For each, picture two
+These come from real bugs (#77, #79, #82, #87). For each, picture two
 `blueline` runs, or a run and a browser tab, interleaving at the worst moment.
 
 1. **Token file lifetime matches the server's.** The token file exists for
