@@ -145,8 +145,7 @@ impl Herdr<'_> {
     /// shell through its environment, so the typed line is short and needs no
     /// quoting - herdr types it into a tty that refuses lines over 1024 bytes.
     /// The leading space keeps it out of shell history; `exec` makes quitting
-    /// the browser close the pane; --no-merge keeps terminal-browser from
-    /// deciding a neighbour would do and leaving the pane empty.
+    /// the browser close the pane.
     ///
     /// A pane split here is closed again when the preview does not come up in
     /// it, rather than left as an empty shell the next run would not recognise.
@@ -206,7 +205,7 @@ impl Herdr<'_> {
             "pane",
             "run",
             &pane,
-            r#" exec "$BLUELINE_TB" open --no-merge "$BLUELINE_URL""#,
+            r#" exec "$BLUELINE_TB" open "$BLUELINE_URL""#,
         ]));
         if !started {
             close_pane(&pane);

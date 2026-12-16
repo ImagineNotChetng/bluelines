@@ -16,7 +16,9 @@ printf '%s\n' "$1" >> "$FAKE_DIR/opened"
 "#;
 
 /// terminal-browser. Each browser is a file `browsers/<key>` whose first line
-/// is `<herdr tab> <pane>` and whose other lines are `<tab id> <url>`.
+/// is `<herdr tab> <pane>` and whose other lines are `<tab id> <url>`. `open`
+/// refuses every option, as the real one does those it does not know, and
+/// blueline passes it none.
 const TERMINAL_BROWSER: &str = r#"#!/bin/sh
 d="$FAKE_DIR/browsers"
 mkdir -p "$d"
@@ -41,6 +43,14 @@ case $cmd in
       sep=','
     done
     printf ']}\n'
+    ;;
+  open)
+    for arg in "$@"; do
+      case $arg in
+        -*) printf 'terminal-browser: unknown option %s\n' "$arg" >&2; exit 1 ;;
+      esac
+    done
+    printf '%s %s\n1 %s\n' "$HERDR_TAB_ID" "$HERDR_PANE_ID" "$1" > "$d/k$HERDR_PANE_ID"
     ;;
   new-tab)
     key=$2; url=$3
@@ -70,8 +80,10 @@ case $cmd in
 esac
 "#;
 
-/// herdr. Panes are files under `panes/`: `<pane>.url` holds the URL a split
-/// was given, `<pane>.label` its label.
+/// herdr. Panes are files under `panes/`: `<pane>.url` and `<pane>.tb` hold the
+/// URL and the terminal-browser a split was given, `<pane>.label` its label.
+/// `run` runs the line it is given as the pane's shell would, and like the real
+/// one succeeds whatever becomes of it.
 const HERDR: &str = r#"#!/bin/sh
 d="$FAKE_DIR/panes"
 b="$FAKE_DIR/browsers"
@@ -83,13 +95,17 @@ case $cmd in
     n=$(ls "$d" | grep -c '\.url$')
     pane="p$((n + 10))"
     for arg in "$@"; do
-      case $arg in BLUELINE_URL=*) printf '%s\n' "${arg#BLUELINE_URL=}" > "$d/$pane.url" ;; esac
+      case $arg in
+        BLUELINE_URL=*) printf '%s\n' "${arg#BLUELINE_URL=}" > "$d/$pane.url" ;;
+        BLUELINE_TB=*) printf '%s\n' "${arg#BLUELINE_TB=}" > "$d/$pane.tb" ;;
+      esac
     done
     printf '{"result":{"pane":{"pane_id":"%s"}}}\n' "$pane"
     ;;
   rename) printf '%s\n' "$2" > "$d/$1.label" ;;
   run)
-    printf '%s %s\n1 %s\n' "$HERDR_TAB_ID" "$1" "$(cat "$d/$1.url")" > "$b/k$1"
+    BLUELINE_URL=$(cat "$d/$1.url") BLUELINE_TB=$(cat "$d/$1.tb") HERDR_PANE_ID=$1 sh -c "$2"
+    exit 0
     ;;
   close) rm -f "$b/k$1" ;;
   get)
