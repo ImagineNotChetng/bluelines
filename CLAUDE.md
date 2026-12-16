@@ -10,6 +10,30 @@ descriptions, README, and other documentation in this repository must be
 written in English, even when the user writes in another language (such as
 Japanese). Chat replies to the user may follow the user's language.
 
+## Git worktrees
+
+Never edit files, run builds, or commit directly on the primary checkout (`main`).
+Always do work in a dedicated `git worktree` under `.worktrees/<name>` on a new
+branch:
+
+- Before making changes, create a worktree from the latest `main` (or
+  `origin/main`):
+  ```sh
+  git worktree add -b <branch> .worktrees/<name> main
+  ```
+- Perform all file edits, `cargo` commands, and `git` operations inside that
+  worktree directory so the primary checkout stays clean on `main`.
+- If the session is already running inside a dedicated linked worktree (not the
+  primary checkout on `main`), continue working there rather than creating a
+  nested worktree.
+- `.worktrees/` is listed in `.gitignore`; never commit anything under it.
+- After the pull request is merged or abandoned, clean up the worktree and its
+  local branch:
+  ```sh
+  git worktree remove .worktrees/<name>
+  git branch -d <branch>
+  ```
+
 ## Merging pull requests
 
 This repo is also reviewed by Codex (`chatgpt-codex-connector[bot]`). Never merge a
