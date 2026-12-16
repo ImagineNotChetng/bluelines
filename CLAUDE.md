@@ -12,9 +12,10 @@ Japanese). Chat replies to the user may follow the user's language.
 
 ## Git worktrees
 
-Never edit files, run builds, or commit directly on the primary checkout (`main`).
-Always do work in a dedicated `git worktree` under `.worktrees/<name>` on a new
-branch:
+Use a dedicated worktree under `.worktrees/<name>` only when working in a
+checkout that a human also uses (e.g. a local clone on the developer's machine).
+In that case, never edit files, run builds, or commit directly on the primary
+checkout (`main`):
 
 - Before making changes, create a worktree from the latest `main` (or
   `origin/main`):
@@ -23,15 +24,13 @@ branch:
   ```
 - Perform all file edits, `cargo` commands, and `git` operations inside that
   worktree directory so the primary checkout stays clean on `main`.
-- If the session is already running inside a dedicated linked worktree (not the
-  primary checkout on `main`), continue working there rather than creating a
-  nested worktree.
+- If your session already runs in its own disposable clone or container (e.g. a
+  cloud session) or inside a dedicated linked worktree, work there directly; do
+  not create a nested worktree.
 - `.worktrees/` is listed in `.gitignore`; never commit anything under it.
-- After the pull request is merged or abandoned, clean up the worktree and its
-  local branch:
+- After the pull request is merged or abandoned, remove the worktree:
   ```sh
   git worktree remove .worktrees/<name>
-  git branch -d <branch>
   ```
 
 ## Merging pull requests
