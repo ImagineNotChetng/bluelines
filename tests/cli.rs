@@ -517,10 +517,14 @@ fn pane_modes_need_a_preview() {
     );
 }
 
-/// A process that took the port first and says it is blueline, as issue #33
-/// describes: its /health names a pid of someone else's, and it refuses
-/// /shutdown. Records the paths of every request it gets.
-fn impostor(listener: TcpListener, health: String) -> std::sync::mpsc::Receiver<String> {
+/// A process that took the port first and replies to `/health` with the given
+/// HTTP status and body, refusing every other route. Records the request line
+/// of every request it gets.
+fn fake_server(
+    listener: TcpListener,
+    health_status: &'static str,
+    health_body: String,
+) -> std::sync::mpsc::Receiver<String> {
     use std::io::{BufRead, BufReader, Write};
     let (seen, requests) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -538,8 +542,8 @@ fn impostor(listener: TcpListener, health: String) -> std::sync::mpsc::Receiver<
             let _ = seen.send(first.trim().to_owned());
             let reply = if first.starts_with("GET /health") {
                 format!(
-                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{health}",
-                    health.len()
+                    "HTTP/1.1 {health_status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{health_body}",
+                    health_body.len()
                 )
             } else {
                 "HTTP/1.1 500 Nope\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
@@ -548,6 +552,13 @@ fn impostor(listener: TcpListener, health: String) -> std::sync::mpsc::Receiver<
         }
     });
     requests
+}
+
+/// A process that took the port first and says it is blueline, as issue #33
+/// describes: its /health names a pid of someone else's, and it refuses
+/// /shutdown. Records the paths of every request it gets.
+fn impostor(listener: TcpListener, health: String) -> std::sync::mpsc::Receiver<String> {
+    fake_server(listener, "200 OK", health)
 }
 
 #[test]
@@ -590,6 +601,28 @@ fn something_that_is_not_blueline_is_sent_nothing() {
     let err = env.fails(&[file.to_str().unwrap()]);
     assert!(err.contains("does not say it is blueline"), "{err}");
     let seen: Vec<String> = requests.try_iter().collect();
+    assert!(
+        seen.iter().all(|r| r.starts_with("GET /health ")),
+        "{seen:?}"
+    );
+    assert!(env.opened().is_empty());
+}
+
+#[test]
+fn foreign_server_returning_404_on_health_is_refused_and_not_stopped() {
+    let (env, listener) = Env::with_listener();
+    let requests = fake_server(listener, "404 Not Found", "not found".to_owned());
+    let file = env.markdown("a.md");
+
+    let err = env.fails(&[file.to_str().unwrap()]);
+    assert!(err.contains("does not say it is blueline"), "{err}");
+
+    let err = env.fails(&["--stop"]);
+    assert!(err.contains("does not say it is blueline"), "{err}");
+    assert!(err.contains("not stopping it"), "{err}");
+
+    let seen: Vec<String> = requests.try_iter().collect();
+    assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(
         seen.iter().all(|r| r.starts_with("GET /health ")),
         "{seen:?}"
