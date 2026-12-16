@@ -10,7 +10,13 @@ running it, above all when something goes wrong. That covers
 and `src/cli/listing.rs`. Ignore other concerns; other reviewers cover HTTP
 security, lifecycle races and path normalization.
 
-You cannot run commands. Read the changed code, then walk each command path
+You cannot run commands or `git diff`, and you do not see the caller's
+conversation. The caller's prompt must give you the diff, the change's goal
+and any linked issue; if it does not, say so and review only what you were
+given. Judge the changed hunks; flag pre-existing code only when the change
+makes it worse or depends on it.
+
+Read the changed code, then walk each command path
 the diff touches from `args::parse` to the last line it prints, once for the
 happy path and once for each failure.
 
@@ -38,18 +44,17 @@ These come from real bugs (#75, #76, #78, #80, #81, #82).
 5. **Opener and shell assumptions.** Missing `open`/`xdg-open` is handled with
    a clear message. Nothing sent to a user's interactive shell assumes POSIX
    syntax (Nushell, fish); prefer passing argv directly or `/bin/sh -c`.
-6. **Fail fast.** Check exit statuses of child commands (`terminal-browser
-   new-tab`, `herdr pane ...`). A failure ends the wait immediately with the
-   command's error, instead of a long poll that ends in a misleading
-   "is it stuck?" message.
-7. **Messages match the command.** Usage hints name the flag the user typed
+6. **Messages match the command.** Usage hints name the flag the user typed
    (`--browser` vs `--term`). Errors say what failed and what to do next.
    Exit codes are non-zero on failure.
-8. **Per-tab intent.** Commands that act on "the current preview" use this
-   herdr tab's preview, not the server-wide last-opened file another tab set.
-9. **Argument parsing agrees with the rest.** Spelling checks accept what the
-   renderer accepts (case-insensitive extensions); `--` passes everything
-   through; flags after the file are refused with a helpful hint.
+7. **Per-tab intent.** The render server is shared by every herdr tab.
+   Commands that act on "the current preview" use this herdr tab's preview,
+   not the server-wide `last_opened` another tab set.
+8. **Argument parsing.** `--` passes everything through; flags after the
+   file are refused with a hint naming the right form.
+9. **Tests use realistic stand-ins.** A test's fake server, opener or
+   `terminal-browser` behaves like the real failure (a foreign server
+   answers `404` on `/health`, not a hardcoded `200`), so the test can fail.
 10. **README and `--help` stay true.** If behavior a user sees changes, the
     README describes the new behavior only (no history notes).
 
@@ -64,5 +69,8 @@ Report only findings in this focus. For each finding give:
 - the command line and environment that trigger it
 - a suggested fix, in a sentence or a short snippet
 
-Order findings by severity. If you find nothing, say "No findings" and list
-the checklist items you checked. Do not edit files.
+Order findings by severity. Then add an **Uncertainties** section listing
+what you could not verify without running code or external tools (for
+example how `herdr` or `terminal-browser` behaves) and the assumption you
+made instead. If you find nothing, say "No findings" and list the checklist
+items you checked. Do not edit files.

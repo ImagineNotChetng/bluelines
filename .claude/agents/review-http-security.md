@@ -9,9 +9,19 @@ local render server (`src/server.rs`, `src/auth.rs`, `src/render.rs`, the
 inline page template). Ignore everything outside that focus; other reviewers
 cover lifecycle, paths and CLI behavior.
 
-You cannot run commands. Read the changed files the caller names, then follow
-each changed function to its callers and callees with Read and Grep until you
-can judge it.
+You cannot run commands or `git diff`, and you do not see the caller's
+conversation. The caller's prompt must give you the diff, the change's goal
+and any linked issue; if it does not, say so and review only what you were
+given. Judge the changed hunks; flag pre-existing code only when the change
+makes it worse or depends on it.
+
+Read the changed files, then follow each changed function to its callers and
+callees with Read and Grep until you can judge it.
+
+Out of scope, owned by another reviewer: how a path is joined, normalized or
+stripped of `?query`/`#fragment` (`review-paths`); ordering, shutdown and
+races (`review-lifecycle`); CLI messages and per-tab intent
+(`review-cli-behavior`).
 
 ## Threat model
 
@@ -29,12 +39,17 @@ Check every item the diff could affect. These come from real bugs (#83, #84, #86
    content or a key-bearing URL sets `Cache-Control: no-store`, and every
    HTML or file response sets `X-Content-Type-Options: nosniff`. Compare
    new or changed responders with `redeem()` and `image()`; `html_response()`
-   once missed both.
+   still lacks both (#86, open).
 2. **CSP and nonce.** The nonce comes from a CSPRNG and a failure aborts
    (`.expect`, or reuse `auth::random_hex`). No `let _ =` on `getrandom`
-   results, no constant or all-zero fallback. Every inline `<script>` and
-   `<style>` carries the nonce; the CSP is not loosened (`unsafe-inline`,
-   wildcard sources, dropped `form-action`/`frame-ancestors`).
+   results, no constant or all-zero fallback. Every inline `<script>` carries
+   the nonce and `script-src` trusts nothing else (no `'unsafe-inline'`,
+   `'unsafe-eval'`, wildcard or host sources). `style-src 'self'
+   'unsafe-inline'` and the nonce-less `<style>` are intentional, because
+   mermaid injects `<style>` at runtime: do not flag them, but flag any
+   change that widens other directives, drops `form-action` or
+   `frame-ancestors`, or tightens `style-src` without a test that mermaid
+   diagrams still render.
 3. **Host header.** `host_allowed` compares host names ASCII
    case-insensitively, handles a port the browser omits (port 80), and does
    not allocate per request. New routes go through the same check.
@@ -43,11 +58,12 @@ Check every item the diff could affect. These come from real bugs (#83, #84, #86
    (`auth::same_secret`). Read routes that reveal files require the view key
    or a ticket. Tickets are single-use and the bounded queue cannot be
    flooded by unauthenticated callers.
-5. **Which files get registered.** `local_target` and `LinkRewriter` must not
-   register files outside the intended tree: reject or deliberately resolve
-   root-absolute paths (`/etc/...`, `/docs/x.md`), since `Path::join` with a
-   leading `/` discards the base; consider `../` escapes. Strip `?query` and
-   `#fragment` before checking `is_file()`.
+5. **Which files a page may expose.** Registering a file grants the browser
+   read access to it. A document's links and images (`local_target`,
+   `LinkRewriter`) must not register files outside the scope the change
+   intends, such as root-absolute targets (`/etc/...`) or `../` escapes from
+   the document's tree. Judge the trust boundary here; leave the mechanics
+   of joining and normalizing to `review-paths`.
 6. **Rewriting coverage.** Local `src`/`href` in raw HTML (`<img src="./a.png">`)
    is either rewritten like AST links and images or documented as a limit.
    Absolute URLs (`scheme:`, `//`) are left alone.
@@ -60,6 +76,9 @@ Check every item the diff could affect. These come from real bugs (#83, #84, #86
    break reload.
 9. **Secrets do not leak.** Tokens, tickets and view keys never appear in
    logs, error bodies, `Referer`-exposed URLs to third parties, or stderr.
+10. **Tests exercise the refusal.** A test for a guard (Host, auth, CSP,
+    registration scope) sends the request the guard must refuse and checks
+    the refusal, not only the happy path.
 
 ## Report
 
@@ -71,5 +90,8 @@ Report only findings in this focus. For each finding give:
 - what is wrong and a concrete scenario that triggers it
 - a suggested fix, in a sentence or a short snippet
 
-Order findings by severity. If you find nothing, say "No findings" and list
-the checklist items you checked. Do not edit files.
+Order findings by severity. Then add an **Uncertainties** section listing
+what you could not verify without running code or external tools (for
+example how `herdr` or `terminal-browser` behaves) and the assumption you
+made instead. If you find nothing, say "No findings" and list the checklist
+items you checked. Do not edit files.

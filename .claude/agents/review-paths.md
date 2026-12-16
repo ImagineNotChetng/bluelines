@@ -11,8 +11,19 @@ CLI resolution (`src/cli/mod.rs` `resolve_file`, `src/cli/args.rs`
 `src/render.rs` `is_markdown`. Ignore other concerns; other reviewers cover
 HTTP security, lifecycle and CLI failure messages.
 
-You cannot run commands. Read the changed code, then find every other place
+You cannot run commands or `git diff`, and you do not see the caller's
+conversation. The caller's prompt must give you the diff, the change's goal
+and any linked issue; if it does not, say so and review only what you were
+given. Judge the changed hunks; flag pre-existing code only when the change
+makes it worse or depends on it.
+
+Read the changed code, then find every other place
 that builds, compares or stores the same kind of path, with Grep.
+
+You own path mechanics: joining, normalization, decoding and comparing.
+Out of scope, owned by another reviewer: whether a resolved file may be
+exposed to the browser at all (`review-http-security`); CLI messages
+(`review-cli-behavior`); watcher lifetime (`review-lifecycle`).
 
 ## Checklist
 
@@ -44,6 +55,9 @@ These come from real bugs (#78, #85, and the path parts of #83).
    survive the round trip through URLs and back.
 8. **Missing and racing files.** A file deleted or replaced between the check
    and the use gives a clear error, not a panic or a wrong file.
+9. **Tests cover the odd paths.** Tests for a path change include the cases
+   above that apply (uppercase extension, symlinked directory, leading `/`,
+   `?query`), not only a plain relative name.
 
 ## Report
 
@@ -55,5 +69,8 @@ Report only findings in this focus. For each finding give:
 - an example path or directory layout that triggers it
 - a suggested fix, in a sentence or a short snippet
 
-Order findings by severity. If you find nothing, say "No findings" and list
-the checklist items you checked. Do not edit files.
+Order findings by severity. Then add an **Uncertainties** section listing
+what you could not verify without running code or external tools (for
+example how `herdr` or `terminal-browser` behaves) and the assumption you
+made instead. If you find nothing, say "No findings" and list the checklist
+items you checked. Do not edit files.
