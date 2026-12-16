@@ -3,6 +3,13 @@
 Instructions for coding agents working in this repository. `AGENTS.md` is a
 symlink to this file, so agents that read either name get the same rules.
 
+## Language
+
+All source code, code comments, commit messages, pull request titles and
+descriptions, README, and other documentation in this repository must be
+written in English, even when the user writes in another language (such as
+Japanese). Chat replies to the user may follow the user's language.
+
 ## Merging pull requests
 
 This repo is also reviewed by Codex (`chatgpt-codex-connector[bot]`). Never merge a
